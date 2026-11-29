@@ -27,13 +27,13 @@ La evidencia del cuartil Q1 está en [docs/evidencia_q1.md](docs/evidencia_q1.md
 
 El proyecto ya está desplegado. Solo hay que abrir:
 
-👉 **https://thinner-audibly-refill.ngrok-free.dev**
+👉 **https://agente-academico-one.vercel.app/**
 
 1. Escribe tu pregunta en el chat (por ejemplo: *"¿Qué es un deepfake?"*).
 2. El agente responde y muestra las **fuentes** (sección · página) de cada respuesta.
 3. La conversación conserva el historial, así que puedes hacer preguntas de seguimiento.
 
-**Panel de administración:** https://thinner-audibly-refill.ngrok-free.dev/admin 
+**Panel de administración:** https://agente-academico-one.vercel.app/admin 
 Requiere usuario y contraseña (los tiene el equipo). Muestra tokens de entrada y salida, preguntas y respuestas, tiempo promedio de ejecución, latencia por etapa, uso por modelo, efecto de la caché y resultados de la evaluación.
 
 > **Cómo está desplegado:** el frontend (React) está en **Vercel**. El backend, las bases de datos y los modelos corren con Docker en nuestra PC con GPU y se exponen a internet con **ngrok** (`https://thinner-audibly-refill.ngrok-free.dev`).
