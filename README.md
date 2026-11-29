@@ -1,246 +1,151 @@
-Agente Académico
+# Agente Académico
 
-Agente conversacional que responde preguntas sobre un artículo científico tipo **survey (revista Q1)**,
-con respuestas fundamentadas, **citas de sección y página**, y la capacidad de decir *"esto no está en el
-artículo"* en lugar de inventar. Incluye un panel **/admin** protegido con estadísticas de uso.
+## 1. ¿Qué es?
 
-**Integrantes:** Pedro Gomez y Yuting Lin  
+El **Agente Académico** es un asistente conversacional que responde preguntas sobre artículos científicos tipo **survey publicados en revistas Q1**. Funciona con **RAG** (*Retrieval-Augmented Generation*): antes de responder, el agente busca en el artículo los fragmentos relevantes y construye la respuesta solo con ellos.
 
-| Stack obligatorio | Dónde se usa |
+**Función principal:** dar respuestas fundamentadas en el artículo, **citando la sección y la página** de donde sale la información. Si la pregunta no se puede responder con el artículo, el agente lo dice en lugar de inventar.
+
+**Artículos indexados actualmente:**
+
+| Artículo | Tema |
 |---|---|
-| **Docling** | Conversión del PDF conservando secciones, tablas, figuras con pie y referencias; chunking jerárquico (`backend/ingest/ingest.py`) |
-| **Hugging Face** | Embeddings `nvidia/Nemotron-3-Embed-1B-BF16` y reranker `nvidia/llama-nemotron-rerank-1b-v2` (sentence-transformers / transformers) |
-| **OpenSearch** | Índice k-NN (HNSW, coseno, dimensión del modelo) + BM25 + **búsqueda híbrida** con *search pipeline* (`backend/app/search.py`) |
-| **Pydantic AI** | Agente con 3 *tools*, salida tipada `RespuestaAgente`, validador de citas y reintentos (`backend/app/agent.py`) |
-| **Ollama** | Sirve **Nemotron-3-Nano**: el cerebro del agente (razonamiento + tool calling) |
-| **vLLM** | Sirve **Qwen2.5-VL-7B-Instruct**: preguntas sobre figuras y tablas (visión), descripción de figuras al ingerir y juez de la evaluación |
-| **PostgreSQL** | Conversaciones, mensajes, métricas, citas, recuperación y evaluaciones con un esquema normalizado ([docs/esquema_bd.md](docs/esquema_bd.md)) |
-| **Redis** | Caché de respuestas y de embeddings de consultas, con su efecto en la latencia medido |
-| **React** | Chat con streaming, historial, fuentes y estados de carga y error; panel /admin con gráficas y filtros |
-| **Docker** | Todo levanta con `docker compose up -d` (healthchecks, volúmenes, `.env`) |
-| **ngrok** | Servicio en el compose que publica la UI para la demo |
+| *Unmasking deepfakes: A systematic review of deepfake detection and generation techniques* | Detección y generación de deepfakes |
+| *ChatGPT in higher education* | Uso de ChatGPT en la educación superior |
+
+La evidencia del cuartil Q1 está en [docs/evidencia_q1.md](docs/evidencia_q1.md).
+
+**Integrantes:** Yuting Lin · Pedro Palafox
+
+**Repositorio:** https://github.com/Pedro-Palafox/Agente-Academico.git
 
 ---
 
-## 1. Arquitectura
+## 2. Cómo usarlo
+
+### Opción recomendada: entrar al link (no hay que instalar nada)
+
+El proyecto ya está desplegado. Solo hay que abrir:
+
+👉 **https://thinner-audibly-refill.ngrok-free.dev**
+
+1. Escribe tu pregunta en el chat (por ejemplo: *"¿Qué es un deepfake?"*).
+2. El agente responde y muestra las **fuentes** (sección · página) de cada respuesta.
+3. La conversación conserva el historial, así que puedes hacer preguntas de seguimiento.
+
+**Panel de administración:** https://thinner-audibly-refill.ngrok-free.dev/admin 
+Requiere usuario y contraseña (los tiene el equipo). Muestra tokens de entrada y salida, preguntas y respuestas, tiempo promedio de ejecución, latencia por etapa, uso por modelo, efecto de la caché y resultados de la evaluación.
+
+> **Cómo está desplegado:** el frontend (React) está en **Vercel**. El backend, las bases de datos y los modelos corren con Docker en nuestra PC con GPU y se exponen a internet con **ngrok** (`https://thinner-audibly-refill.ngrok-free.dev`).
+
+### Opción alternativa: levantarlo en tu propia máquina
+
+Requisitos: GPU NVIDIA (8 GB de VRAM o más), Docker con soporte de GPU, cuenta de Hugging Face y de ngrok.
+
+```bash
+cp .env.example .env          # completar contraseñas, HF_TOKEN, NGROK_AUTHTOKEN y modelos (ver sección 5)
+cp mi-survey.pdf data/papers/  # el artículo a indexar
+docker compose up -d           # la primera vez descarga modelos (15 a 40 min)
+docker compose ps              # esperar a que todos estén "healthy"
+```
+
+- UI: http://localhost:8080 · Panel: http://localhost:8080/admin
+- Reingerir artículos: `docker compose run --rm ingest python -m ingest.ingest --force`
+
+---
+
+## 3. Herramientas y versiones
+
+| Herramienta | Versión | Para qué sirve en el proyecto |
+|---|---|---|
+| **Docker** (Docker Desktop + Compose v2) | Compose v2, WSL2 | Empaqueta todos los servicios en contenedores. Todo el sistema se levanta con un solo `docker compose up -d`, con healthchecks, volúmenes persistentes y configuración en `.env`. |
+| **vLLM** | 0.11.0 (`vllm/vllm-openai:v0.11.0`) | Servidor de inferencia en GPU. Sirve el modelo principal **Qwen2.5-7B-Instruct-AWQ**, que razona, llama a las herramientas y redacta las respuestas, con una API compatible con OpenAI. |
+| **Ollama** | imagen `ollama/ollama:latest` | Servidor de modelos alterno. Tiene **Nemotron-3-Nano** como modelo de respaldo: si vLLM falla, basta con cambiar `AGENT_BACKEND=ollama`. |
+| **Pydantic AI** | 2.75.0 (`pydantic-ai-slim[openai]`) | Framework del agente. Define las herramientas (búsqueda en el artículo, índice de secciones), la salida tipada `RespuestaAgente` (respuesta, citas, si es respondible y confianza) y un validador que rechaza citas inventadas. |
+| **Hugging Face** | `transformers` ≥ 4.46, `sentence-transformers` ≥ 3.2 | De aquí se descargan los modelos: embeddings **Nemotron-3-Embed-1B**, el reranker **llama-nemotron-rerank-1b-v2** y Qwen2.5-7B-Instruct-AWQ. |
+| **Docling** | ≥ 2.50 | Convierte el PDF del artículo conservando su estructura (secciones, tablas, figuras con pie y referencias) y lo divide en fragmentos jerárquicos con metadatos de sección y página. |
+| **OpenSearch** | 2.17.1 | Base de búsqueda. Guarda los fragmentos con sus vectores en un índice **k-NN** (HNSW, coseno, dimensión 2048) y hace **búsqueda híbrida**: léxica (BM25) más vectorial. |
+| **PostgreSQL** | 16 (`postgres:16-alpine`) | Base de datos relacional. Guarda conversaciones, mensajes, citas, fragmentos recuperados, tokens, latencias y evaluaciones, con un esquema normalizado ([docs/esquema_bd.md](docs/esquema_bd.md)). Es la fuente de datos del panel /admin. |
+| **Redis** | 7 (`redis:7-alpine`) | Caché en memoria de respuestas y de embeddings de consultas. Una pregunta repetida se responde casi al instante; el efecto en la latencia se mide en el panel /admin. |
+| **React** | 18.3.1 (Vite 5.4.11, Recharts 2.13.3) | Interfaz de usuario: chat con historial, estados de carga y error, fuentes de cada respuesta, y panel /admin con gráficas y filtros. |
+| **ngrok** | imagen `ngrok/ngrok:latest` (agente v3) | Expone el backend local a internet con un dominio fijo, para que el frontend en Vercel pueda conectarse a nuestra PC. |
+| **Vercel** | — (plataforma) | Aloja el frontend de React y da el link público del proyecto. |
+
+Otras dependencias: Python 3.11, FastAPI ≥ 0.115, nginx (sirve el frontend dentro de Docker).
+
+---
+
+## 4. Arquitectura
 
 ```mermaid
 flowchart LR
-    U([Usuario]) -->|HTTPS| NG[ngrok]
-    NG --> FE["Frontend React<br/>nginx :80"]
-    U -.->|localhost:8080| FE
-    FE -->|/api REST + SSE| BE["Backend FastAPI<br/>Pydantic AI"]
+    U([Usuario]) -->|HTTPS| VC["Vercel<br/>Frontend React"]
+    VC -->|/api| NG[ngrok]
 
-    subgraph Agente
-      BE -->|tool calling| OL["Ollama<br/>Nemotron-3-Nano"]
-      BE -->|imagen de figura/tabla| VL["vLLM<br/>Qwen2.5-VL-7B"]
+    subgraph PC["PC con GPU (Docker Desktop)"]
+      NG --> FE["nginx"]
+      FE --> BE["Backend FastAPI<br/>Agente Pydantic AI"]
+      BE -->|modelo principal| VL["vLLM<br/>Qwen2.5-7B-Instruct-AWQ"]
+      BE -.->|respaldo| OL["Ollama<br/>Nemotron-3-Nano"]
+      BE -->|búsqueda híbrida BM25 + k-NN| OS[(OpenSearch)]
+      BE -->|embeddings + rerank en CPU| HF["Modelos Hugging Face<br/>Nemotron Embed / Rerank"]
+      BE -->|caché| RD[(Redis)]
+      BE -->|conversaciones y métricas| PG[(PostgreSQL)]
+      PDF[/PDFs de los surveys/] --> IN["Ingesta<br/>Docling"]
+      IN -->|fragmentos + metadatos + vectores| OS
+      IN -->|documentos| PG
     end
-
-    BE -->|híbrida: BM25 + k-NN| OS[(OpenSearch)]
-    BE -->|embeddings + rerank| HF["Hugging Face<br/>Nemotron Embed / Rerank"]
-    BE -->|caché respuestas / embeddings| RD[(Redis)]
-    BE -->|conversaciones y métricas| PG[(PostgreSQL)]
-
-    PDF[/PDF del survey/] --> IN["Ingesta<br/>Docling + HybridChunker"]
-    IN -->|chunks + metadatos + vectores| OS
-    IN -->|figuras PNG| FIG[(volumen figures)]
-    IN -->|documento| PG
-    IN -.->|descripción de figuras opcional| VL
 ```
 
 **Flujo de una pregunta**
 
-1. La UI envía la pregunta a `POST /api/chat/stream` (SSE) junto con el `conversation_id`.
-2. El backend guarda el mensaje en PostgreSQL. Si es el primer turno y la pregunta ya está en **Redis**, responde desde la caché.
-3. Si no, ejecuta el **agente Pydantic AI** (modelo en Ollama) con el historial de la conversación:
-   - `buscar_en_articulo(consulta, tipo)`: embedding de la consulta (cacheado en Redis), luego **búsqueda híbrida** en OpenSearch (BM25 + k-NN combinados con *normalization-processor*), y por último **reranking** de los 20 candidatos, de los que se quedan los 6 mejores.
-   - `indice_del_articulo()`: secciones con su página.
-   - `analizar_figura_o_tabla(chunk_id, pregunta)`: envía la imagen recortada por Docling a **Qwen2.5-VL en vLLM**.
-4. El agente devuelve `RespuestaAgente {respondible, respuesta, citas[chunk_id], confianza}`. Un **validador** rechaza citas de fragmentos que no se recuperaron y obliga a buscar antes de responder (`ModelRetry`). Si nada respalda la respuesta, el agente devuelve `respondible=false`.
-5. El backend completa las citas con la sección, la página y la imagen reales desde OpenSearch (el LLM nunca escribe páginas), y guarda la respuesta, las citas, los fragmentos, los tokens y la latencia por etapa en PostgreSQL.
-6. La UI muestra el texto en streaming, las fuentes (sección · página, con el fragmento y la imagen) y las métricas.
+1. El usuario escribe en el chat (Vercel). La pregunta llega al backend a través de ngrok.
+2. Si la pregunta ya está en **Redis**, se responde desde la caché.
+3. Si no, el **agente Pydantic AI** (modelo en vLLM) llama a la herramienta `buscar_en_articulo`: se genera el embedding de la consulta, se hace la búsqueda híbrida en **OpenSearch** y se queda con los 3 fragmentos más relevantes.
+4. El agente responde solo con esos fragmentos y devuelve una salida tipada con sus citas. El validador comprueba que cada cita corresponda a un fragmento recuperado; la sección y la página se toman de los metadatos reales, no del modelo.
+5. El backend guarda pregunta, respuesta, citas, tokens y latencia por etapa en **PostgreSQL**, y la UI muestra la respuesta con sus fuentes.
 
 ---
 
-## 2. Instalación reproducible
+## 5. Hardware y justificación de los modelos
 
-### Requisitos
+**Hardware utilizado:**
 
-- Linux con GPU NVIDIA y **NVIDIA Container Toolkit** (`docker run --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi` debe funcionar)
-- Docker Engine 24+ con Compose v2
-- ~70 GB de disco libre (modelos e imágenes), 32 GB de RAM recomendados
-- Cuenta de Hugging Face (token de lectura) y de ngrok (authtoken gratuito)
+| Componente | Detalle |
+|---|---|
+| Equipo | Laptop Hasee (神舟) Ares T8 (战神 T8) |
+| CPU | Intel Core i9-13900HX (24 núcleos / 32 hilos, hasta 5.4 GHz) |
+| GPU | NVIDIA RTX 4070 Laptop, 8 GB de VRAM |
+| RAM total | 32 GB DDR5 |
+| RAM asignada a Docker | 15.5 GB |
+| Sistema | Windows con Docker Desktop (WSL2) |
 
-### Pasos
-
-```bash
-# 1) Configuración
-cp .env.example .env
-#    editar .env: contraseñas, JWT_SECRET, HF_TOKEN, NGROK_AUTHTOKEN (y modelos según tu GPU, ver sección 3)
-
-# 2) Artículo
-cp ~/Descargas/mi-survey.pdf data/papers/
-
-# 3) Levantar todo (la primera vez descarga modelos: 15 a 40 min)
-docker compose up -d --build
-
-# 4) Seguir el progreso
-docker compose logs -f ingest ollama-pull vllm backend
-docker compose ps            # todos "healthy"; ingest y ollama-pull terminan con "Exited (0)"
-```
-
-- UI: <http://localhost:8080>
-- Panel: <http://localhost:8080/admin> (usuario y clave del `.env`)
-- URL pública para la demo: <http://localhost:4040> (inspector de ngrok) o `docker compose logs ngrok | grep url=`
-- Salud: <http://localhost:8080/api/health>
-
-Para reingerir después de cambiar el PDF o los parámetros de chunking:
-
-```bash
-docker compose run --rm ingest python -m ingest.ingest --force
-# con descripción de figuras con Qwen2.5-VL (vLLM debe estar healthy):
-docker compose run --rm ingest python -m ingest.ingest --force --describir-figuras
-```
-
-La conversión de Docling queda en `data/processed/<doc>.md`, `.json` y `.chunks.jsonl`. Sirve como evidencia de que se conservan las secciones, tablas, figuras y referencias.
-
-### Desarrollo local de la UI
-
-```bash
-cd frontend && npm install && npm run dev     # http://localhost:5173 (proxy /api a localhost:8000)
-```
-
----
-
-## 3. Hardware y elección de modelos
-
-> **Hardware utilizado en la demo:** _completar (GPU, VRAM, RAM, CPU, SO)_. Ejemplo: 1× RTX 4090 24 GB, 64 GB RAM, Ubuntu 22.04.
-
-| Perfil de GPU | `VLLM_MODEL` | `VLLM_GPU_UTIL` | `OLLAMA_MODEL` | Notas |
-|---|---|---|---|---|
-| **≥ 48 GB** (A6000, L40S, A100, 2×24 GB) | `Qwen/Qwen2.5-VL-7B-Instruct` | 0.45 | `nemotron-3-nano` | Configuración recomendada y la que viene por defecto |
-| **24 GB** (RTX 3090/4090) | `Qwen/Qwen2.5-VL-3B-Instruct` | 0.40 | `nemotron-3-nano` | Ollama descarga parte del MoE a RAM (necesita ≥ 32 GB de RAM). Si va lento, usar `qwen3:8b` |
-| **12-16 GB** | `Qwen/Qwen2.5-VL-3B-Instruct-AWQ` (`VLLM_MAX_MODEL_LEN=8192`) | 0.45 | `qwen3:4b` | Funciona, pero con respuestas menos precisas |
-| **Sin GPU** | — | — | — | No soportado: vLLM requiere GPU. Como alternativa, usar una VM con GPU (Runpod, Lambda, GCP) |
-
-Los embeddings y el reranker (≈1B parámetros cada uno) corren en **CPU** por defecto (`EMBED_DEVICE=cpu`) para dejar la VRAM a los LLM. La ingesta de un survey de 30 páginas tarda unos minutos en CPU.
+**Configuración de vLLM que usamos:** `VLLM_GPU_UTIL=0.84`, `VLLM_MAX_MODEL_LEN=12288`, `--max-num-seqs 4`, `--enforce-eager`, `--tool-call-parser hermes`, `RETRIEVAL_TOP_K=3`.
 
 **¿Por qué cada modelo?**
 
-- **Nemotron-3-Nano en Ollama (agente).** Es un MoE con ≈3B parámetros activos: razona y hace *tool calling* fiable a la velocidad de un modelo pequeño. Ollama facilita la cuantización (GGUF) y la descarga parcial a CPU, que es lo que permite que quepa junto a vLLM en una sola GPU.
-- **Qwen2.5-VL-7B en vLLM (visión y juez).** Es el único modelo multimodal del stack, así que contesta preguntas sobre figuras y tablas a partir de la imagen. vLLM da *batching* continuo y una API compatible con OpenAI con soporte de imágenes. Como juez de la evaluación, un modelo distinto al generador reduce el sesgo de autoevaluación.
-- **Nemotron-3-Embed-1B (embeddings).** Es multilingüe (preguntas en español, artículo en inglés) y su contexto es largo. Si no se puede cargar, el sistema pasa automáticamente a `BAAI/bge-m3`. La dimensión del índice k-NN se lee del modelo cargado.
-- **llama-nemotron-rerank-1b-v2 (reranker).** Es un cross-encoder que reordena los 20 candidatos híbridos. Su mejora se mide en `eval_retrieval` (fallback: `BAAI/bge-reranker-v2-m3`).
-
-Para usar vLLM también como agente: `AGENT_BACKEND=vllm` (vLLM ya arranca con `--enable-auto-tool-choice --tool-call-parser hermes`).
-
----
-
-## 4. Ingesta y RAG
-
-- **Docling** (`PdfPipelineOptions`): estructura de tablas con *cell matching*, imágenes de figuras y páginas a escala 2×, título, encabezados y referencias.
-- **Chunking jerárquico** con `HybridChunker`. No mezcla secciones, fusiona párrafos hermanos pequeños y limita a `CHUNK_MAX_TOKENS=512` tokens del tokenizer. Cada chunk se indexa *contextualizado* (con su ruta de encabezados antepuesta).
-- **Metadatos** por chunk: `doc_id`, `section`, `headings[]`, `page_start`, `page_end`, `chunk_type` (`text|table|figure|reference`), `caption`, `image_path`, `order`.
-- **Tablas** en un chunk propio en Markdown, con su pie e imagen. **Figuras** en un chunk propio con su pie, la imagen PNG y una descripción opcional generada por Qwen2.5-VL.
-- **Índice OpenSearch**: `knn_vector` HNSW (`m=16`, `ef_construction=128`, `cosinesimil`, motor lucene) y un analizador inglés con stemming para BM25.
-- **Híbrida**: consulta `hybrid` con `[multi_match, knn]` y el pipeline `normalization-processor` (min-max + media aritmética con pesos 0.3 / 0.7).
-
-**Justificación de parámetros** (se verifica con `eval_retrieval`, que incluye un barrido de pesos):
-
-| Parámetro | Valor | Motivo |
-|---|---|---|
-| `CHUNK_MAX_TOKENS` | 512 | Un párrafo largo o una subsección corta de un survey. Más grande diluye el embedding; más pequeño corta definiciones. |
-| `RETRIEVAL_CANDIDATES` | 20 | Margen suficiente para que el reranker recupere fragmentos que la híbrida dejó en las posiciones 7 a 20. |
-| `RETRIEVAL_TOP_K` | 6 | ≈3k tokens de contexto: cabe holgado en 16k junto al historial. |
-| Pesos híbridos | 0.3 léxico / 0.7 vectorial | El vectorial cubre la paráfrasis y el cruce español-inglés. El léxico rescata siglas, nombres de métodos y datasets. |
+- **Qwen2.5-7B-Instruct-AWQ en vLLM (modelo principal).** Con 8 GB de VRAM el modelo sugerido Qwen2.5-VL-7B no cabe. Probamos Qwen2.5-VL-3B-AWQ: era estable, pero razonaba mal y daba respuestas pobres. La versión de 7B cuantizada a 4 bits (AWQ) cabe en la GPU, hace *tool calling* fiable y responde correctamente con citas. A cambio, perdemos la parte de visión (preguntas sobre la imagen de figuras y tablas); las tablas sí se indexan como texto gracias a Docling.
+- **Nemotron-3-Nano en Ollama (respaldo).** Era el modelo sugerido para el agente, pero no cabe en la VRAM junto a vLLM y en CPU corría a unos 1.2 tokens por segundo, demasiado lento para una demo. Lo dejamos en Ollama como respaldo: se activa con `AGENT_BACKEND=ollama` en una máquina con más VRAM.
+- **Nemotron-3-Embed-1B (embeddings, dimensión 2048).** Es multilingüe, así que las preguntas en español encuentran texto en inglés. Corre en **CPU** para dejar toda la VRAM a vLLM.
+- **llama-nemotron-rerank-1b-v2 (reranker, opcional).** Reordena los candidatos de la búsqueda híbrida antes de pasarlos al agente. También corre en CPU y se desactiva con `RERANK_ENABLED=false`.
+- **`top_k = 3` y `max_model_len = 12288`.** Con 3 fragmentos de hasta 512 tokens, el contexto, el historial y las instrucciones caben en 12k tokens, que es lo máximo que permite la VRAM libre.
 
 ---
 
-## 5. Evaluación (rúbrica 2 y 4, y puntos extra)
+## 6. Evaluación
 
 ```bash
-# a) Recuperación: ¿la híbrida y el rerank mejoran? (evidencia de rúbrica 2 + extra de reranking)
-docker compose exec backend python -m eval.generar_qrels --n 40      # preguntas sintéticas con su chunk de origen
-docker compose exec backend python -m eval.eval_retrieval            # -> backend/eval/resultados/retrieval.md
-
-# b) Calidad de respuestas con LLM como juez (≥ 15 preguntas)
-#    Primero ADAPTEN backend/eval/preguntas.json a su artículo (respuesta_esperada y páginas)
-docker compose exec backend python -m eval.run_eval --label final    # -> resultados/eval_final.md y pestaña Evaluación de /admin
-
-# c) Efecto de Redis en la latencia
-docker compose exec backend python -m eval.bench_cache               # -> resultados/cache.md
+docker compose exec backend python -m eval.eval_retrieval        # bm25 vs knn vs híbrida vs híbrida+rerank
+docker compose exec backend python -m eval.run_eval --label final # 15+ preguntas con LLM como juez
+docker compose exec backend python -m eval.bench_cache           # efecto de Redis en la latencia
 ```
 
-- `eval_retrieval` compara **bm25, knn, hybrid y hybrid_rerank** con Recall@1/3/5/10, MRR@10, nDCG@10 y latencia.
-- `run_eval` (20 preguntas, 4 de ellas imposibles de responder y 1 multiturno) mide **faithfulness, relevancia y corrección** (1 a 5, con un juez Qwen2.5-VL de salida tipada), además de la **abstención correcta** y la **presencia de citas**.
-
-> Peguen aquí las tablas de `resultados/retrieval.md`, `resultados/eval_final.md` y `resultados/cache.md` después de correrlas.
+Los resultados quedan en `backend/eval/resultados/` y en la pestaña **Evaluación** de /admin.
 
 ---
 
-## 6. Panel /admin
+## 7. Seguridad
 
-Requiere login (usuario y clave en `.env`, token JWT con expiración). Todo se lee de PostgreSQL:
-
-- **Indicadores:** consultas, conversaciones, tokens de entrada y salida (totales y por consulta), tiempo promedio con p50 y p95, tasa de caché, abstenciones, errores y llamadas a herramientas
-- **Gráficas:** consultas por día, latencia por día, **latencia por etapa** (embedding, búsqueda, rerank, visión, LLM) y **uso por modelo**
-- **Efecto de Redis:** latencia con y sin caché y aceleración, además de un botón para vaciar la caché
-- **Preguntas y respuestas:** tabla paginada con tokens y tiempos. Al hacer clic se ven los fragmentos recuperados, los puntajes y las llamadas a cada modelo.
-- **Filtros:** fechas, modelo, caché, respondible y texto
-- **Evaluación:** resultados de la última corrida de `run_eval`
-
----
-
-## 7. Estructura
-
-```
-Agente-Academico/
-├── docker-compose.yml        # 10 servicios con healthchecks y volúmenes
-├── .env.example              # plantilla de configuración (sin secretos)
-├── backend/
-│   ├── app/
-│   │   ├── agent.py          # agente Pydantic AI (tools, salida tipada, validación)
-│   │   ├── search.py         # OpenSearch: índice k-NN, pipeline híbrido, recuperador
-│   │   ├── embeddings.py     # embeddings HF
-│   │   ├── reranker.py       # reranker HF
-│   │   ├── cache.py          # Redis
-│   │   ├── service.py        # orquestación de un turno + persistencia de métricas
-│   │   ├── routers/          # chat (REST + SSE) y admin (JWT)
-│   │   └── main.py
-│   ├── ingest/ingest.py      # Docling → chunks → OpenSearch
-│   ├── eval/                 # preguntas, juez, recuperación, benchmark de caché
-│   └── sql/schema.sql        # esquema normalizado
-├── frontend/                 # React + Vite (chat y /admin), servido por nginx
-├── data/papers/              # aquí va el PDF (ignorado por git)
-└── docs/                     # esquema de BD, evidencia Q1
-```
-
----
-
-## 8. Artículos sugeridos (surveys en revistas Q1)
-
-Verifiquen el cuartil en [SJR](https://www.scimagojr.com/) para el año de publicación y la categoría, y guarden la captura en `docs/img/`:
-
-1. **Ji, Z. et al. (2023).** *Survey of Hallucination in Natural Language Generation.* ACM Computing Surveys 55(12). DOI 10.1145/3571730 (preprint: arXiv 2202.03629). Combina muy bien con un agente que "no inventa".
-2. **Wu, Z. et al. (2021).** *A Comprehensive Survey on Graph Neural Networks.* IEEE Transactions on Neural Networks and Learning Systems 32(1). DOI 10.1109/TNNLS.2020.2978386 (arXiv 1901.00596). Tiene muchas tablas y figuras, ideal para probar Qwen2.5-VL.
-3. **Barredo Arrieta, A. et al. (2020).** *Explainable Artificial Intelligence (XAI): Concepts, taxonomies, opportunities and challenges toward responsible AI.* Information Fusion 58. DOI 10.1016/j.inffus.2019.12.012 (arXiv 1910.10045).
-
----
-
-## 9. Seguridad
-
-- No hay credenciales en el repositorio: todo vive en `.env`, que está en `.gitignore`. Antes de cada push, revisen con `git status` que `.env` no aparezca.
-- OpenSearch, PostgreSQL, Redis, Ollama y vLLM **no publican puertos**: solo son accesibles dentro de la red de Docker. Solo se exponen el frontend (8080) y el inspector de ngrok (4040).
-- `/admin` exige un JWT firmado con `JWT_SECRET`, y la comparación de credenciales es de tiempo constante.
-
-## 10. Solución de problemas
-
-| Síntoma | Solución |
-|---|---|
-| `could not select device driver "nvidia"` | Instalar NVIDIA Container Toolkit y reiniciar Docker |
-| vLLM `CUDA out of memory` | Bajar `VLLM_GPU_UTIL` o `VLLM_MAX_MODEL_LEN`, o usar el modelo 3B o AWQ (sección 3) |
-| "No pude conectar con el servidor de modelos" | `docker compose logs ollama-pull vllm`: el modelo todavía se descarga |
-| "El índice de OpenSearch no existe" | Falta el PDF en `data/papers/`. Copiarlo y ejecutar `docker compose run --rm ingest` |
-| OpenSearch no arranca (`max virtual memory areas`) | `sudo sysctl -w vm.max_map_count=262144` |
-| ngrok se reinicia en bucle | Falta `NGROK_AUTHTOKEN` en `.env` |
-| Nemotron Embed o Rerank no carga | Se usa el fallback automático (ver logs). Revisar `HF_TOKEN` y la licencia aceptada en HF |
+- No hay credenciales en el repositorio: todo está en `.env`, que está en `.gitignore`. La plantilla es `.env.example`.
+- PostgreSQL, Redis, OpenSearch, vLLM y Ollama no publican puertos; solo son accesibles dentro de la red de Docker.
+- `/admin` está protegido con login y token JWT.
