@@ -19,7 +19,7 @@ La evidencia del cuartil Q1 está en [docs/evidencia_q1.md](docs/evidencia_q1.md
 
 **Repositorio:** https://github.com/Pedro-Palafox/Agente-Academico.git
 
---- 
+---
 
 ## 2. Cómo usarlo
 

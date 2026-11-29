@@ -1,5 +1,9 @@
 // Cliente de la API del backend.
 
+const _fetch = window.fetch.bind(window);
+const fetch = (url, opts = {}) =>
+  _fetch(url, { ...opts, headers: { "ngrok-skip-browser-warning": "1", ...(opts.headers || {}) } });
+
 export function getClientId() {
   let id = null;
   try {
