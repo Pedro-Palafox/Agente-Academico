@@ -1,19 +1,15 @@
-# Evidencia de cuartil Q1 (completar)
+# Evidencia de cuartil Q1
 
 | Campo | Valor |
 |---|---|
-| Título del artículo | |
-| Autores | |
-| Revista | |
-| Año, volumen, número, páginas | |
-| DOI | |
-| Tipo | Survey / Review |
-| ISSN de la revista | |
-| Categoría SJR | |
+| Título del artículo | Unmasking deepfakes: A systematic review of deepfake detection and
+generation techniques using artificial intelligence |
+| Autores | Fakhar Abbas, Araz Taeihagh |
+| Revista | Expert Systems With Applications |
+| Año, volumen, número, páginas |  15 October 2024, Volume 252, Part B, 38 pages |
+| DOI | 10.1016/j.eswa.2024.124260 |
+| Tipo | Review |
+| ISSN de la revista | S0957417424011266 |
+| Categoría SJR | Q1 |
 | Cuartil SJR (año) | Q1 |
-| Enlace SJR | https://www.scimagojr.com/journalsearch.php?q=<ISSN> |
-| (Opcional) Cuartil JCR | |
-
-Captura de pantalla de SJR mostrando Q1 en la categoría y el año de publicación:
-
-![SJR](img/sjr_q1.png)
+| Enlace SJR | https://www.sciencedirect.com/science/article/pii/S0957417424011266 |
